@@ -74,7 +74,7 @@ final class TtsMp3Exporter extends UtteranceProgressListener {
         boolean success = false;
         String message = "No se pudo exportar el MP3.";
         try {
-            if (phrases.isEmpty()) throw new IOException("No hay frases españolas capturadas.");
+            if (phrases.isEmpty()) throw new IOException("No hay frases capturadas.");
             File dir = new File(context.getCacheDir(), "subvoz-export");
             if (!dir.exists() && !dir.mkdirs()) throw new IOException("No se pudo preparar el espacio temporal.");
             mp3 = File.createTempFile("subvoz_", ".mp3", dir);

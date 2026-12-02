@@ -50,7 +50,7 @@ public class CaptureService extends Service {
  private final HashSet<String> audioQueueKeys=new HashSet<>();
  private final ArrayList<String> savedCaptions=new ArrayList<>();
  private final ArrayList<CaptionRow> srtRows=new ArrayList<>();
- private final ArrayList<String> spokenSpanish=new ArrayList<>();
+ private final ArrayList<String> spokenPhrases=new ArrayList<>();
  private final LinkedHashMap<String,Long> captureTimes=new LinkedHashMap<>();
  private long sessionStarted=0,lastSrtStart=0;
  private boolean exporting=false;
@@ -66,7 +66,7 @@ public class CaptureService extends Service {
   NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("capture","SubVoz en funcionamiento",NotificationManager.IMPORTANCE_LOW));
   Intent stop=new Intent(this,CaptureService.class).setAction("STOP");PendingIntent pi=PendingIntent.getService(this,2,stop,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
   startForeground(1,new Notification.Builder(this,"capture").setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("SubVoz está procesando la sesión").setContentText("Detén la captura cuando termines").addAction(new Notification.Action.Builder(null,"Detener",pi).build()).build());
-  tts=new TextToSpeech(this,result->{if(dead)return;if(result==TextToSpeech.SUCCESS){int supported=tts.setLanguage(new Locale("es"));voice=supported!=TextToSpeech.LANG_MISSING_DATA && supported!=TextToSpeech.LANG_NOT_SUPPORTED;if(voice){if(!requestedVoice.isEmpty()&&tts.getVoices()!=null){for(android.speech.tts.Voice v:tts.getVoices())if(v.getName().equals(requestedVoice)){tts.setVoice(v);break;}}tts.setSpeechRate(speechRate);tts.setPitch(speechPitch);}if(!voice)show("Instala una voz española en Ajustes → Síntesis de voz.");else processSpeechQueue();}else{voice=false;show("No se pudo iniciar la voz en español; la traducción seguirá sin audio.");processSpeechQueue();}});
+  tts=new TextToSpeech(this,result->{if(dead)return;if(result==TextToSpeech.SUCCESS){voice=true;tts.setSpeechRate(speechRate);tts.setPitch(speechPitch);processSpeechQueue();}else{voice=false;show("No se pudo iniciar el motor de voz de Android.");processSpeechQueue();}});
   tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){
    @Override public void onStart(String id){}
    @Override public void onDone(String id){handler.post(()->{if(!id.equals("caption-"+activeOperation))return;speaking=false;activeOperation++;processSpeechQueue();});}
@@ -260,7 +260,7 @@ public class CaptureService extends Service {
   long when=captureTimes.containsKey(original)?captureTimes.remove(original):SystemClock.elapsedRealtime();
   long rel=Math.max(0,when-sessionStarted); rel=Math.max(rel,lastSrtStart); lastSrtStart=rel;
   srtRows.add(new CaptionRow(translated,rel));
-  if(outputLanguage==0&&translated!=null&&!translated.trim().isEmpty())spokenSpanish.add(translated.trim());
+  if(translated!=null&&!translated.trim().isEmpty())spokenPhrases.add(translated.trim());
  }
  private void saveTranscript(){
   if(savedCaptions.isEmpty()){Toast.makeText(this,"Todavía no hay subtítulos para guardar.",Toast.LENGTH_SHORT).show();return;}
@@ -297,17 +297,17 @@ public class CaptureService extends Service {
  }
  private String srtTime(long ms){long h=ms/3600000;long m=(ms%3600000)/60000;long s=(ms%60000)/1000;long x=ms%1000;return String.format(Locale.US,"%02d:%02d:%02d,%03d",h,m,s,x);}
  private void exportMp3(){
-  if(mode==0&&!translateSubtitles&&source>0){Toast.makeText(this,"El MP3 actual exporta voz española; cambia a traducción para generarlo.",Toast.LENGTH_LONG).show();return;}
   if(exporting){Toast.makeText(this,"Ya se está generando el MP3.",Toast.LENGTH_SHORT).show();return;}
-  if(spokenSpanish.isEmpty()){Toast.makeText(this,"Todavía no hay frases españolas capturadas.",Toast.LENGTH_SHORT).show();return;}
-  final ArrayList<String> snapshot=new ArrayList<>(spokenSpanish);final long started=SystemClock.elapsedRealtime();
-  exporting=true;show("Generando MP3 español desde las frases capturadas…");
+  if(spokenPhrases.isEmpty()){Toast.makeText(this,"Todavía no hay frases capturadas.",Toast.LENGTH_SHORT).show();return;}
+  final ArrayList<String> snapshot=new ArrayList<>(spokenPhrases);final long started=SystemClock.elapsedRealtime();
+  final int outputLanguage=(mode==0&&!translateSubtitles)?source:0;
+  exporting=true;show("Generando MP3 en "+LANG_NAMES[outputLanguage]+" desde las frases capturadas…");
   final TextToSpeech[] engine={null};
   engine[0]=new TextToSpeech(this,result->{
    if(dead){if(engine[0]!=null)engine[0].shutdown();return;}
    if(result!=TextToSpeech.SUCCESS){exporting=false;show("No se pudo iniciar TTS para MP3.");if(engine[0]!=null)engine[0].shutdown();return;}
-   try{int support=engine[0].setLanguage(new Locale("es"));if(support==TextToSpeech.LANG_MISSING_DATA||support==TextToSpeech.LANG_NOT_SUPPORTED)throw new IllegalStateException("Voz española no disponible.");
-    if(!requestedVoice.isEmpty()&&engine[0].getVoices()!=null)for(android.speech.tts.Voice v:engine[0].getVoices())if(v.getName().equals(requestedVoice)){engine[0].setVoice(v);break;}
+   try{int support=engine[0].setLanguage(outputLocale(outputLanguage));if(support==TextToSpeech.LANG_MISSING_DATA||support==TextToSpeech.LANG_NOT_SUPPORTED)throw new IllegalStateException("Voz no disponible para "+LANG_NAMES[outputLanguage]+". Instálala en Ajustes de Android.");
+    if(!requestedVoice.isEmpty()&&engine[0].getVoices()!=null)for(android.speech.tts.Voice v:engine[0].getVoices())if(v.getName().equals(requestedVoice)&&outputLocale(outputLanguage).getLanguage().equals(v.getLocale().getLanguage())){engine[0].setVoice(v);break;}
     engine[0].setSpeechRate(speechRate);engine[0].setPitch(speechPitch);
     TtsMp3Exporter exporter=new TtsMp3Exporter(CaptureService.this,engine[0],snapshot,(ok,msg)->{exporting=false;activeExporter=null;engine[0].shutdown();if(!dead)show(msg);});
     activeExporter=exporter;engine[0].setOnUtteranceProgressListener(exporter);exporter.start();
@@ -318,7 +318,7 @@ public class CaptureService extends Service {
  private void speak(String value,long operation,int language){
   if(dead||paused||activeOperation!=operation)return;
   Locale out=outputLocale(language);int availability=tts.isLanguageAvailable(out);if(availability<TextToSpeech.LANG_AVAILABLE||tts.setLanguage(out)<TextToSpeech.LANG_AVAILABLE){show("No hay voz instalada para "+LANG_NAMES[language]+". Instálala en Ajustes → Síntesis de voz.");speaking=false;activeOperation++;processSpeechQueue();return;}
-  if(language==0&&!requestedVoice.isEmpty()&&tts.getVoices()!=null)for(android.speech.tts.Voice v:tts.getVoices())if(v.getName().equals(requestedVoice)&&"es".equals(v.getLocale().getLanguage())){tts.setVoice(v);break;}
+  if(!requestedVoice.isEmpty()&&tts.getVoices()!=null)for(android.speech.tts.Voice v:tts.getVoices())if(v.getName().equals(requestedVoice)&&out.getLanguage().equals(v.getLocale().getLanguage())){tts.setVoice(v);break;}
   tts.setSpeechRate(speechRate);tts.setPitch(speechPitch);
   show(value+"\nCola: "+speechQueue.size());
   int result=tts.speak(value,TextToSpeech.QUEUE_FLUSH,null,"caption-"+operation);
